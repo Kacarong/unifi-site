@@ -2,6 +2,7 @@
 
 - `items.json`  최근에 받은 장학금 목록 (원본 CSV 를 정리한 것)
 - `extras.json` CSV 에 아직 없는 장학금 — 한국장학재단 실시간 포털·드림스폰·공고 게시판에서 모은 것
+  (여기에 `curated.py` — 자동 출처가 못 잡아 공고를 보고 직접 넣은 것 — 를 코드에서 바로 더한다)
 - `kosaf_cache.json` 포털 상세를 이미 받아 둔 것 (갱신마다 다시 받지 않게)
 - `state.json`  내 조건, 관심 표시, 알림 설정, 이미 보낸 알림, 동기화 기록
 
@@ -129,9 +130,11 @@ def _merged() -> list[dict[str, Any]]:
     if _extras is None:
         _extras = _read_list(EXTRAS_PATH)
     if _items is None:
+        from .curated import curated_items
         from .logic import merge
 
-        _items = merge(_base, _extras)
+        # 직접 넣은 것은 포털 뒤에 — 포털이 같은 회차를 잡으면 포털 쪽이 남는다
+        _items = merge(_base, _extras + curated_items())
     return _items
 
 

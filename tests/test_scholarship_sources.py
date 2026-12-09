@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("UNIFI_DATA_DIR", tempfile.mkdtemp(prefix="unifi-test-"))
 
-from apps.scholarship import boards, docs, dreamspon, kosaf, logic  # noqa: E402
+from apps.scholarship import boards, curated, docs, dreamspon, kosaf, logic  # noqa: E402
 
 FAILURES: list[str] = []
 D = dt.date.fromisoformat
@@ -562,6 +562,26 @@ def test_review_regressions() -> None:
     check("일정 미확인 공고는 새 장학금·관심 알림 모두 안 보냄", notes, [])
 
 
+def test_curated() -> None:
+    print("직접 확인해 넣은 장학금")
+    got = curated.curated_items()
+    check("회차 id 가 겹치지 않음", len({it["id"] for it in got}), len(got))
+    bad = [it["name"] for it in got
+           if not logic.parse_date(it["start"]) or (it["end"] and not logic.parse_date(it["end"]))
+           or (it["end"] and it["end"] < it["start"]) or not it["url"].startswith("http")]
+    check("날짜·주소가 올바름", bad, [])
+    check("모두 '직접 확인' 출처", {it["source"] for it in got}, {curated.SOURCE})
+    emons = next(it for it in got if it["org"] == "에몬스장학회")
+    old = item("에몬스장학회", "에몬스 장학생", "2025-11-10", "2025-11-28")
+    out = logic.merge([old], [emons])
+    check("CSV 와 같은 기관·이름이면 지난 회차와 같은 장학금으로 이어짐", [x["series"] for x in out], [old["series"]] * 2)
+    portal = {**item("에몬스장학회", "에몬스 장학생", emons["start"], emons["end"]), "source": "한국장학재단 포털"}
+    out = logic.merge([old], [portal, emons])
+    check("포털이 같은 회차를 잡으면 포털 쪽만 남음", [x.get("source") for x in out], [None, "한국장학재단 포털"])
+    angel = next(it for it in got if not it["end"])
+    check("공고에 마감일이 없으면 '일정 미확인'", logic.status(angel, D("2026-12-09")), "unknown")
+
+
 def main() -> int:
     test_find_period()
     test_text_of()
@@ -571,6 +591,7 @@ def main() -> int:
     test_dreamspon()
     test_review_regressions()
     test_details()
+    test_curated()
     if FAILURES:
         print(f"\n실패 {len(FAILURES)}건")
         return 1
