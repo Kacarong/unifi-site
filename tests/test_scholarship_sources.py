@@ -578,6 +578,10 @@ def test_curated() -> None:
     portal = {**item("에몬스장학회", "에몬스 장학생", emons["start"], emons["end"]), "source": "한국장학재단 포털"}
     out = logic.merge([old], [portal, emons])
     check("포털이 같은 회차를 잡으면 포털 쪽만 남음", [x.get("source") for x in out], [None, "한국장학재단 포털"])
+    living = {it["org"]: logic.purpose(it) for it in got if it["org"] in ("인슐레이션코리아드림재단", "ok배정장학재단", "재단법인 운해장학재단")}
+    check("공고에 생활비 용도가 적힌 것은 '생활비' 로 읽힘", set(living.values()), {"living"})
+    woonhae = next(it for it in got if it["org"] == "재단법인 운해장학재단")
+    check("운해는 성적·형편 전형이 전공 무관이라 인문계열에도 보임", logic.matches({"field": "인문계열"}, woonhae), True)
     angel = next(it for it in got if not it["end"])
     check("공고에 마감일이 없으면 '일정 미확인'", logic.status(angel, D("2026-12-09")), "unknown")
 
