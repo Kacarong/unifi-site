@@ -64,7 +64,7 @@ MARK_PAY_JS = r"""()=>{
   // '결제 전 확인' + '결제하기' 를 동시에 품은 '가장 안쪽' 컨테이너를 모달로 간주
   let modal=null;
   const holders=[...document.querySelectorAll('div,section,article,form')].filter(e=>{
-    const t=e.textContent||''; return t.includes('결제 전 확인')&&t.includes('결제하기');});
+    const t=e.textContent||''; return e.offsetParent!==null&&t.includes('결제 전 확인')&&t.includes('결제하기');});  // 숨은(닫힌) 모달은 제외
   if(holders.length){ holders.sort((a,b)=>(a.textContent||'').length-(b.textContent||'').length); modal=holders[0]; }
   const scope = modal || document;
   // 버튼 타입에 상관없이(모달의 결제하기가 div/span 일 수 있음) 넓게 후보 수집
@@ -78,22 +78,33 @@ MARK_PAY_JS = r"""()=>{
 }"""
 
 # 영화명은 띄어쓰기를 무시하고 비교한다('듄 파트3' ↔ '듄-파트 3' 처럼 사람이 적은 이름 대비).
-# 상영관(screen)을 주면 그 관 회차를 먼저 찾고, 없으면 시간·영화만으로 찾는다.
+# 시각은 회차의 시작 시각(링크 맨 앞)만 본다 — 끝 시각('09:20- 12:01'의 12:01)과 헷갈리지 않게.
+# 상영관(screen, API 의 scnsNm)을 주면 그 관 회차만 고른다. 특별관은 링크에 관 이름 대신
+# 'Infinity Vision' 같은 말만 있고 관 이름은 구역 제목('4관[SCREENX] (리클라이너)')에 있어서
+# 링크 글자 + 구역 제목에서 관 번호('4관')를 찾는다. 없으면 다른 관을 누르지 않고 'nf'.
 MARK_SHOW_JS = r"""(a)=>{const {hhmm,movie,screen}=a;
   const sq=s=>(s||'').replace(/[\s\-:·]/g,'');
+  const hall=sq((screen||'').split(/[\[(]/)[0]);
+  const inHall=lk=>{
+    if(!hall) return true;
+    const sec=lk.closest("[class*='screenInfo_contentWrap']");
+    const head=sec&&sec.firstElementChild?sec.firstElementChild.textContent:'';
+    const txt=sq((lk.textContent||'')+' '+head);
+    for(let i=txt.indexOf(hall);i>=0;i=txt.indexOf(hall,i+1)){
+      if(i===0||!/[0-9]/.test(txt[i-1])) return true;}   // '1관'이 '11관'에 걸리지 않게
+    return false;};
   // 제목(H2) 바로 뒤의 펼치기 버튼도 accordionTitle 이라 글자가 있는 것만 제목으로 본다.
   const T=[...document.querySelectorAll("[class*='accordionTitle']")].filter(t=>sq(t.textContent));
   const pt=e=>{let b=null;for(const t of T){
     if(t.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)b=t;}return b;};
   document.querySelectorAll('[data-ap]').forEach(e=>e.removeAttribute('data-ap'));
-  for(const scr of (screen?[screen,'']:[''])){
-  for(const sel of ["[class*='screenInfo_timeLink']","[class*='cinemaSchedule_scrollItemBtn']","[class*='screenInfo_timeWrap']"]){
+  for(const sel of ["[class*='screenInfo_timeLink']","[class*='cinemaSchedule_scrollItemBtn']"]){
     for(const lk of [...document.querySelectorAll(sel)]){const x=lk.textContent||"";
-      if(x.includes(hhmm)&&!x.includes('예매종료')&&!x.includes('준비')&&(!scr||sq(x).includes(sq(scr)))){
+      if(x.trim().startsWith(hhmm)&&!x.includes('예매종료')&&!x.includes('준비')&&inHall(lk)){
         const t=pt(lk);
         if(!movie||(t&&sq(t.textContent).includes(sq(movie)))){lk.setAttribute('data-ap','1');
           return 'ok:'+x.replace(/\s+/g,' ').slice(0,26);}}}
-  }}
+  }
   return 'nf';}"""
 
 
@@ -617,7 +628,8 @@ class Grabber:
                         p.wait_for_timeout(300)
                     if not str(r).startswith("ok"):
                         self._shot(p, "showtime")
-                        return False, "", f"회차 {hhmm} 못 찾음 — 그 날 그 시간 회차가 실제로 있는지 확인하세요"
+                        where = f" {screen}" if screen else ""
+                        return False, "", f"회차 {hhmm}{where} 못 찾음 — 그 날 그 시간·그 관 회차가 실제로 있는지 확인하세요"
                     _lg(f"회차 {hhmm} 선택 → 예매 진입")
                     loc = p.locator("[data-ap='1']").first
                     try:
@@ -743,7 +755,7 @@ class Grabber:
 
         def _confirm_open() -> bool:
             try:
-                return bool(p.locator("text=결제 전 확인").count())
+                return bool(p.locator("text=결제 전 확인 >> visible=true").count())  # 숨은(닫힌) 모달은 제외
             except Exception:  # noqa: BLE001
                 return False
 

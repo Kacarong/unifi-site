@@ -1,0 +1,53 @@
+<!doctype html><html><head><meta charset="utf-8"><style>button{margin:4px;padding:6px;min-width:60px}</style></head><body>
+<div id="cinema">
+ <div class="roundtab_container"><button class="roundtab_tabTitle__x roundtab_tabTitleActive__y" title="선택됨"><span>강남</span></button></div>
+ <div class="dayScroll">
+  <button class="dayScroll_scrollItem__a dayScroll_itemActive__b"><span class="dayScroll_txt">일</span><span class="dayScroll_number__n">20</span></button>
+  <button class="dayScroll_scrollItem__a"><span class="dayScroll_txt">월</span><span class="dayScroll_number__n">21</span></button>
+  <button class="dayScroll_scrollItem__a"><span class="dayScroll_txt">금</span><span class="dayScroll_number__n">1.1</span></button>
+ </div>
+ <div id="sched"></div>
+</div>
+<div id="visitor" style="display:none">
+ <div class="row">일반 <button class="btn-num">0</button><button class="btn-num">1</button><button class="btn-num">2</button><button class="btn-num">3</button></div>
+ <div class="row">청소년 <button class="btn-num">0</button><button class="btn-num">1</button></div>
+ <span>선택된 좌석 없음</span>
+ <button class="cnms01520_btn" id="go">선택</button>
+ <div id="seats"></div>
+ <button class="btn-100 fill-main disabled" id="done">선택완료</button>
+ <div id="summary" style="display:none"><button id="pay1" style="width:300px;height:40px">결제하기</button></div>
+ <div id="modal" style="display:none"><h3>결제 전 확인</h3><p>좌석을 확인하세요</p><button id="pay2" style="width:300px;height:40px">결제하기</button></div>
+</div>
+<script>
+const log=[];window.__log=log;
+document.querySelectorAll('.dayScroll_scrollItem__a').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.dayScroll_scrollItem__a').forEach(x=>x.classList.remove('dayScroll_itemActive__b'));
+  b.classList.add('dayScroll_itemActive__b'); log.push('date:'+b.innerText.replace(/\s+/g,''));
+  setTimeout(renderSched,400);});
+function renderSched(){document.getElementById('sched').innerHTML=`
+ <div class="accordion_container"><h2 class="accordion_accordionTitleArea__t">듄-파트 3</h2><button class="accordion_accordionTitle__b"></button>
+  <div class="screenInfo_contentWrap__c"><div>2D</div><ul><li><button class="screenInfo_timeLink__l">13:05- 15:45 50/144석 1관 (Laser)</button></li></ul></div></div>
+ <div class="accordion_container"><h2 class="accordion_accordionTitleArea__t">어벤져스-둠스데이</h2><button class="accordion_accordionTitle__b"></button>
+  <div class="screenInfo_contentWrap__c"><div>4관[SCREENX] (리클라이너) SCREENX 2D</div><ul><li><button class="screenInfo_timeLink__l">13:05- 15:46 3/61석 Infinity Vision</button></li></ul></div>
+  <div class="screenInfo_contentWrap__c"><div>2관[SCREENX] (리클라이너) SCREENX 2D</div><ul><li><button class="screenInfo_timeLink__l">13:05- 15:46 18/61석 Infinity Vision</button></li></ul></div></div>`;
+ document.querySelectorAll('.screenInfo_timeLink__l').forEach(b=>b.onclick=()=>{
+   const sec=b.closest('.screenInfo_contentWrap__c').firstElementChild.innerText;
+   log.push('show:'+b.closest('.accordion_container').querySelector('h2').innerText+'|'+sec+'|'+b.innerText.slice(0,5));
+   history.pushState({},'','/cnm/movieBook/selectVisitorCnt');
+   document.getElementById('cinema').style.display='none';document.getElementById('visitor').style.display='';});}
+document.querySelectorAll('.btn-num').forEach(b=>b.onclick=()=>{log.push('person:'+b.parentElement.firstChild.textContent.trim()+b.innerText);
+  b.parentElement.querySelectorAll('.btn-num').forEach(x=>x.classList.remove('on'));b.classList.add('on');});
+let need=()=>{const on=document.querySelector('.row .btn-num.on');return on?parseInt(on.innerText):0;};
+document.getElementById('go').onclick=()=>{log.push('선택');setTimeout(()=>{   // 좌석표는 1.5초 늦게 뜬다
+  const s=document.getElementById('seats');
+  s.innerHTML=['E8','E9','E10','E11','E12','F9','F10'].map(l=>{const sold=(l==='E10');
+    return `<button class="seatMainMap_seatBtn${sold?' seatMainMap_reserved':''}"><span class="seatMainMap_seatNumber__s${sold?' seatMainMap_reserved':''}">${l}</span></button>`}).join('');
+  s.querySelectorAll('.seatMainMap_seatBtn').forEach(b=>b.onclick=()=>{if(b.classList.contains('seatMainMap_reserved'))return;
+    b.classList.toggle('seatMainMap_selected');log.push('seat:'+b.innerText);
+    const n=s.querySelectorAll('.seatMainMap_selected').length;
+    document.getElementById('done').classList.toggle('disabled', n!==need());});},1500);};
+document.getElementById('done').onclick=()=>{if(document.getElementById('done').classList.contains('disabled')){log.push('done:disabled');return;}
+  log.push('선택완료');document.getElementById('summary').style.display='';};
+document.getElementById('pay1').onclick=()=>{log.push('pay1');document.getElementById('modal').style.display='';};
+document.getElementById('pay2').onclick=()=>{log.push('pay2');location.href='/cnm/payment';};
+</script></body></html>

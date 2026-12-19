@@ -74,6 +74,8 @@ def load_recipe() -> dict:
 def resolve_job(job: dict) -> dict:
     """작업의 영화·극장을 CGV 화면에 보이는 정확한 이름(과 극장 지역)으로 바꾼다."""
     mov_no, mov_nm = cgv_api.resolve_movie(job.get("movie", ""), job.get("movie_code", ""))
+    if mov_nm == mov_no:  # 영화 코드로만 지정된 경우 — 화면에서 찾을 실제 제목을 목록에서 찾는다
+        mov_nm = dict(cgv_api.list_movies()).get(mov_no, mov_nm)
     site_no, site_nm, region = cgv_api.resolve_theater(job.get("theater", ""), job.get("theater_code", ""))
     if not region:  # 극장 코드로만 지정된 경우 — 목록에서 이름·지역을 찾는다
         for code, name, reg in cgv_api.list_theaters():

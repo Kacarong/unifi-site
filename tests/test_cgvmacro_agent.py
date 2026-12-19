@@ -197,6 +197,15 @@ def test_resolution_and_recipe() -> None:
         check("unmatched theater preserves resolver result", agent.resolve_job(job),
               {**expected, "site_no": "UNKNOWN", "theater": "Unknown", "region": ""})
 
+    print("5-1) Movie given only by code resolves to the on-screen title")
+    with patch.object(agent.cgv_api, "resolve_movie", return_value=("30001943", "30001943")), \
+         patch.object(agent.cgv_api, "resolve_theater", return_value=("0056", "강남", "서울")), \
+         patch.object(agent.cgv_api, "list_movies", return_value=[
+             ("30001790", "듄-파트 3"), ("30001943", "어벤져스-둠스데이")]):
+        check("code-only movie gets real title",
+              agent.resolve_job({"movie": "", "movie_code": "30001943", "theater": "강남"})["movie"],
+              "어벤져스-둠스데이")
+
     print("6) Missing recipe returns an empty dict in isolated config directory")
     directory = agent.paths.data_dir()
     check("recipe path uses temporary XDG_CONFIG_HOME", directory,
