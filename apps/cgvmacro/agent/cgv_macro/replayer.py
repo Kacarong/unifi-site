@@ -44,7 +44,7 @@ CLICK_TEXT_JS = r"""(a)=>{
   const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.offsetParent!==null;};
   const all=[...document.querySelectorAll('button,a,li,span,div,strong,em')].filter(vis);
   let cands=all.filter(e=>norm(e.textContent)===target);      // 1) 정확일치
-  if(!cands.length) cands=all.filter(e=>norm(e.textContent).includes(target)); // 2) 부분일치
+  if(!cands.length&&!a.exact) cands=all.filter(e=>norm(e.textContent).includes(target)); // 2) 부분일치
   if(clsHint){const pf=cands.filter(e=>typeof e.className==='string'&&e.className.includes(clsHint));
     if(pf.length) cands=pf;}
   cands.sort((x,y)=>{
@@ -77,17 +77,23 @@ MARK_PAY_JS = r"""()=>{
   return Math.round(cands[0].getBoundingClientRect().top);
 }"""
 
-MARK_SHOW_JS = r"""(a)=>{const {hhmm,movie}=a;
-  const T=[...document.querySelectorAll("[class*='accordionTitle']")];
+# 영화명은 띄어쓰기를 무시하고 비교한다('듄 파트3' ↔ '듄-파트 3' 처럼 사람이 적은 이름 대비).
+# 상영관(screen)을 주면 그 관 회차를 먼저 찾고, 없으면 시간·영화만으로 찾는다.
+MARK_SHOW_JS = r"""(a)=>{const {hhmm,movie,screen}=a;
+  const sq=s=>(s||'').replace(/[\s\-:·]/g,'');
+  // 제목(H2) 바로 뒤의 펼치기 버튼도 accordionTitle 이라 글자가 있는 것만 제목으로 본다.
+  const T=[...document.querySelectorAll("[class*='accordionTitle']")].filter(t=>sq(t.textContent));
   const pt=e=>{let b=null;for(const t of T){
     if(t.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)b=t;}return b;};
+  document.querySelectorAll('[data-ap]').forEach(e=>e.removeAttribute('data-ap'));
+  for(const scr of (screen?[screen,'']:[''])){
   for(const sel of ["[class*='screenInfo_timeLink']","[class*='cinemaSchedule_scrollItemBtn']","[class*='screenInfo_timeWrap']"]){
     for(const lk of [...document.querySelectorAll(sel)]){const x=lk.textContent||"";
-      if(x.includes(hhmm)&&!x.includes('예매종료')&&!x.includes('준비')){
+      if(x.includes(hhmm)&&!x.includes('예매종료')&&!x.includes('준비')&&(!scr||sq(x).includes(sq(scr)))){
         const t=pt(lk);
-        if(!movie||(t&&t.textContent.includes(movie))){lk.setAttribute('data-ap','1');
+        if(!movie||(t&&sq(t.textContent).includes(sq(movie)))){lk.setAttribute('data-ap','1');
           return 'ok:'+x.replace(/\s+/g,' ').slice(0,26);}}}
-  }
+  }}
   return 'nf';}"""
 
 
@@ -114,6 +120,54 @@ EXTEND_CONFIRM_JS = r"""()=>{
 }"""
 
 
+# ---- 극장 선택(극장별 예매 화면) ----
+# 위쪽 '자주가는 CGV' 둥근 탭(roundtab)이 지금 고른 극장이다. 극장이 없거나 다른 극장을
+# 골라야 하면 지역 탭('서울(28)')과 극장 버튼이 있는 극장 선택 창에서 고른다.
+THEATER_STATE_JS = r"""()=>{
+  const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.offsetParent!==null;};
+  const norm=s=>(s||'').replace(/\s+/g,'');
+  const tabs=[...document.querySelectorAll("button[class*='roundtab_tabTitle']")].filter(vis);
+  const active=tabs.find(e=>/Active/.test(e.className)||e.getAttribute('title')==='선택됨');
+  const regions=[...document.querySelectorAll('button')].filter(e=>vis(e)&&/^[^()]+\(\d+\)$/.test(norm(e.textContent)));
+  return {active:active?norm(active.textContent):'', tabs:tabs.map(e=>norm(e.textContent)),
+          regions:regions.map(e=>norm(e.textContent))};
+}"""
+
+# what: 'tab'(둥근 탭) | 'region'(지역 탭, 이름만 비교) | 'theater'(선택 창의 극장) | 'edit'(극장 추가 버튼)
+#       | 'confirm'(극장을 눌러도 창이 안 닫힐 때 누르는 확인 버튼)
+MARK_THEATER_JS = r"""(a)=>{
+  const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.offsetParent!==null;};
+  const norm=s=>(s||'').replace(/\s+/g,'');
+  document.querySelectorAll('[data-cgvpick]').forEach(e=>e.removeAttribute('data-cgvpick'));
+  const btns=[...document.querySelectorAll('button')].filter(vis);
+  const cls=e=>(typeof e.className==='string'?e.className:'');
+  let el=null;
+  if(a.what==='tab') el=btns.find(e=>/roundtab_tabTitle/.test(cls(e))&&norm(e.textContent)===a.name);
+  else if(a.what==='region') el=btns.find(e=>{const m=norm(e.textContent).match(/^([^()]+)\(\d+\)$/);return m&&m[1]===a.name;});
+  else if(a.what==='theater') el=btns.find(e=>!/roundtab/.test(cls(e))&&norm(e.textContent)===a.name);
+  else if(a.what==='edit') el=btns.find(e=>/editBtn/.test(cls(e))||norm(e.textContent).includes('자주가는CGV'));
+  else if(a.what==='confirm') el=btns.reverse().find(e=>['극장선택','선택완료','선택','확인'].includes(norm(e.textContent)));
+  if(!el) return false;
+  el.setAttribute('data-cgvpick','1'); return true;
+}"""
+
+# 녹화가 없을 때 회차 다음에 누르는 순서(녹화로 확인된 CGV 흐름):
+# 인원 → '선택'(좌석으로) → 좌석 → '선택완료' → '결제하기'(결제 페이지에서 멈춤)
+DEFAULT_AFTER_SHOWTIME = [
+    {"cls": "btn-num", "txt": ""},
+    {"cls": "", "txt": "선택", "exact": True},
+    {"seat": True, "txt": ""},
+    {"cls": "", "txt": "선택완료", "exact": True},
+    {"cls": "", "txt": "결제하기"},
+]
+
+
+def _theater_name(name: str) -> str:
+    """'CGV 센텀시티' → '센텀시티' (화면의 극장 버튼은 'CGV' 없이 공백 없이 비교)."""
+    return re.sub(r"^CGV", "", re.sub(r"\s+", "", name or ""))
+
+
+
 def _label_in_region(lb: str, region: dict) -> bool:
     """좌석 라벨('C35')이 지정 구역(열/번호 범위) 안인지."""
     m = re.match(r"^([A-Z]{1,2})(\d+)$", (lb or "").strip().upper())
@@ -135,6 +189,8 @@ def _label_in_region(lb: str, region: dict) -> bool:
 
 
 def _classify(step: dict) -> str:
+    if step.get("kind") == "theater":
+        return "theater"
     cls = step.get("cls", "") or ""
     txt = (step.get("txt") or "").strip()
     if "dayScroll" in cls:
@@ -334,11 +390,74 @@ class Grabber:
             p.wait_for_timeout(400)
         return False
 
+    def _select_theater(self, page, theater: str, region: str = "") -> tuple[bool, str]:
+        """극장별 예매 화면에서 극장을 고른다. region 은 API 의 지역명('부산/울산')."""
+        p = page
+        name = _theater_name(theater)
+        region = re.sub(r"\s+", "", region or "")
+
+        def state():
+            try:
+                return p.evaluate(THEATER_STATE_JS)
+            except Exception:  # noqa: BLE001
+                return {"active": "", "tabs": [], "regions": []}
+
+        def click(what: str, nm: str = "") -> bool:
+            if not p.evaluate(MARK_THEATER_JS, {"what": what, "name": nm}):
+                return False
+            try:
+                p.locator("[data-cgvpick='1']").first.click(timeout=4000)
+            except Exception:  # noqa: BLE001
+                p.locator("[data-cgvpick='1']").first.evaluate("e=>e.click()")
+            return True
+
+        # 화면이 그려질 때까지(둥근 탭이나 극장 선택 창이 뜰 때까지) 기다린다
+        st = state()
+        for _ in range(60):
+            if st["active"] == name or st["tabs"] or st["regions"]:
+                break
+            p.wait_for_timeout(300)
+            st = state()
+
+        for _attempt in range(3):
+            if st["active"] == name:
+                return True, ""
+            if name in st["tabs"] and not st["regions"]:
+                click("tab", name)
+            else:
+                if not st["regions"]:
+                    click("edit")
+                    for _ in range(20):
+                        p.wait_for_timeout(250)
+                        st = state()
+                        if st["regions"]:
+                            break
+                names = [r.split("(")[0] for r in st["regions"]]
+                order = [r for r in names if r == region] + [r for r in names if r != region]
+                for reg in order:
+                    click("region", reg)
+                    p.wait_for_timeout(500)
+                    if click("theater", name):
+                        break
+                else:
+                    return False, f"극장 '{name}' 을(를) 극장 선택 창에서 못 찾음"
+            for i in range(20):
+                p.wait_for_timeout(250)
+                st = state()
+                if st["active"] == name:
+                    return True, ""
+                if i == 6 and st["regions"]:
+                    click("confirm")
+        return False, f"극장 '{name}' 선택이 반영되지 않음(지금 선택: {st['active'] or '없음'})"
+
     def replay(self, recipe: dict, day: str, hhmm: str, movie: str = "",
                persons: dict | None = None, preferred: list[str] | None = None,
                only_preferred: bool = False, prefer: str = "center",
                page=None, log=None, deadline_s: int = 120,
-               region: dict | None = None) -> tuple[bool, str, str]:
+               region: dict | None = None, theater: str = "", theater_region: str = "",
+               screen: str = "") -> tuple[bool, str, str]:
+        """theater 를 주면 극장·날짜·회차는 녹화와 상관없이 그 값대로 고르고, 녹화는
+        회차 다음 단계(인원·좌석·결제)에만 쓴다. 녹화가 없어도 기본 순서로 진행한다."""
         persons = {k: int(v) for k, v in (persons or {"일반": 2}).items() if int(v) > 0}
         total = sum(persons.values()) or 1
         preferred = [s.strip().upper() for s in (preferred or [])]
@@ -359,7 +478,16 @@ class Grabber:
         if not day_num:
             return False, "", "날짜가 비어있습니다. 날짜를 YYYY-MM-DD 로 입력하세요."
 
-        done = {"date": False, "showtime": False, "person": False, "seat": False}
+        steps = list((recipe or {}).get("steps", []))
+        if theater:
+            cut = next((i for i, st in enumerate(steps) if _classify(st) == "showtime"), None)
+            after = steps[cut + 1:] if cut is not None else DEFAULT_AFTER_SHOWTIME
+            steps = [{"kind": "theater"}, {"cls": "dayScroll", "txt": ""},
+                     {"cls": "screenInfo", "txt": ""}] + after
+        if not steps:
+            return False, "", "녹화된 예매 순서가 없고 극장도 지정되지 않았습니다."
+
+        done = {"theater": False, "date": False, "showtime": False, "person": False, "seat": False}
         seat_str = ""
         try:
             # 매 시도 예매 페이지를 '새로' 불러온다 → 자정 넘어도 달력이 최신(날짜 어긋남 방지).
@@ -368,7 +496,7 @@ class Grabber:
                 p.wait_for_timeout(1500)
             except Exception:  # noqa: BLE001
                 pass
-            for i, step in enumerate(recipe.get("steps", [])):
+            for i, step in enumerate(steps):
                 if time.time() > deadline:
                     self._shot(p, "timeout")
                     return False, "", "시간초과 — 이번엔 못 잡음(다음 감지 때 재시도)"
@@ -379,7 +507,15 @@ class Grabber:
                     continue
                 logger.info("[replay] %02d %s '%s'", i + 1, kind, txt[:16])
 
-                if kind == "date":
+                if kind == "theater":
+                    done["theater"] = True
+                    ok, msg = self._select_theater(p, theater, theater_region)
+                    if not ok:
+                        self._shot(p, "theater")
+                        return False, "", msg
+                    _lg(f"극장 {_theater_name(theater)} 선택")
+
+                elif kind == "date":
                     done["date"] = True
                     # 날짜 '숫자만' 든 요소(리프) 중 정확히 그 날을 표식 → 실제 클릭
                     mark_date_js = r"""(dd)=>{
@@ -387,7 +523,7 @@ class Grabber:
                       const vis=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&e.offsetParent!==null;};
                       document.querySelectorAll('[data-day]').forEach(e=>e.removeAttribute('data-day'));
                       let cands=[...document.querySelectorAll("[class*='dayScroll_number'],[class*='dayScroll_scrollItem'] span,[class*='dayScroll_scrollItem']")]
-                        .filter(e=>{const t=(e.textContent||'').replace(/[^0-9]/g,'');return t!==''&&parseInt(t,10)===target&&vis(e);});
+                        .filter(e=>{const t=(e.textContent||'').trim().split('.').pop().replace(/[^0-9]/g,'');return t!==''&&parseInt(t,10)===target&&vis(e);});
                       if(!cands.length) return null;
                       cands.sort((a,b)=>(a.textContent||'').replace(/\s+/g,'').length-(b.textContent||'').replace(/\s+/g,'').length);
                       const num=cands[0];
@@ -396,14 +532,15 @@ class Grabber:
                       num.setAttribute('data-daynum','1');
                       // 표식+가로스크롤만. 실제 클릭은 Playwright 신뢰클릭 1회로만(중복클릭 방지).
                       try{ item.scrollIntoView({block:'nearest',inline:'center'}); }catch(e){}
-                      return (num.textContent||'').replace(/[^0-9]/g,'');
+                      return (num.textContent||'').trim().split('.').pop().replace(/[^0-9]/g,'');
                     }"""
                     # 주의: 'c-red'는 '주말(일요일 빨강)' 색이라 선택 표시가 아님 → 제외.
                     verify_date_js = r"""()=>{
                       const all=[...document.querySelectorAll("[class*='dayScroll_scrollItem'],[class*='dayScroll_item']")];
-                      const sel=all.find(e=>{const c=((e.className||'')+'').toLowerCase();const t=(e.textContent||'').replace(/[^0-9]/g,'');
+                      // 'swiper-slide-active' 는 가로 스크롤 위치 표시라 선택 표시가 아님 → 뺀다.
+                      const sel=all.find(e=>{const c=((e.className||'')+'').split(/\s+/).filter(x=>!x.startsWith('swiper')).join(' ').toLowerCase();const t=(e.textContent||'').trim().split('.').pop().replace(/[^0-9]/g,'');
                         return t!==''&&(c.includes('active')||c.includes('selected')||c.includes('_on')||c.includes('_sel')||c.includes('checked')||e.getAttribute('aria-selected')==='true');});
-                      return sel?(sel.textContent||'').replace(/[^0-9]/g,''):null;
+                      return sel?(sel.textContent||'').trim().split('.').pop().replace(/[^0-9]/g,''):null;
                     }"""
                     # 달력이 아직 안 그려졌을 수 있으니 뜰 때까지 최대 ~8초 폴링
                     got = None
@@ -467,7 +604,7 @@ class Grabber:
                     # 시간표가 늦게 뜰 수 있으니 회차가 나타날 때까지 최대 ~6초 폴링
                     r = "nf"
                     for attempt in range(20):
-                        r = p.evaluate(MARK_SHOW_JS, {"hhmm": hhmm, "movie": movie})
+                        r = p.evaluate(MARK_SHOW_JS, {"hhmm": hhmm, "movie": movie, "screen": screen})
                         if str(r).startswith("ok"):
                             break
                         if attempt == 4:  # 중간에 한 번 영화 아코디언 펼치기
@@ -490,6 +627,9 @@ class Grabber:
                     loc.click(timeout=7000)
                     # 예매(인원) 화면으로 실제 전환됐는지 확인 — 안 넘어가면 좌표 실클릭 재시도
                     if not self._wait_visitor(p, 4000):
+                        if p.locator("text=로그인이 필요한").count():   # 다시 누르면 이 안내창이 닫힌다
+                            self._shot(p, "showtime")
+                            return False, "", "CGV 로그인이 풀려 있습니다 — 열린 크롬에서 로그인한 뒤 다시 시도하세요"
                         try:
                             box = loc.bounding_box()
                             if box:
@@ -510,6 +650,10 @@ class Grabber:
 
                 elif kind == "seat":
                     if not done["seat"]:
+                        for _ in range(25):   # 좌석표가 그려질 때까지 최대 ~7.5초
+                            if p.locator(SEL_SEAT_OK).count():
+                                break
+                            p.wait_for_timeout(300)
                         ok, seat_str, msg = self._pick_seats(p, total, prefer, preferred, only_preferred, region)
                         if not ok:
                             _lg(f"좌석 대기: {msg}")
@@ -530,7 +674,8 @@ class Grabber:
                         if reached:
                             return True, seat_str, "좌석 선점 완료(결제 페이지). 카드 결제만 직접 하세요."
                         return True, seat_str, "좌석 선택됨 — '결제하기'가 안 눌려 결제페이지 미도달. 창에서 직접 결제하기를 눌러 확인하세요"
-                    r = p.evaluate(CLICK_TEXT_JS, {"txt": txt, "cls": step.get("cls", "")})
+                    r = p.evaluate(CLICK_TEXT_JS, {"txt": txt, "cls": step.get("cls", ""),
+                                                   "exact": bool(step.get("exact"))})
                     logger.info("[replay] 클릭 '%s' → %s", txt[:14], r)
                 p.wait_for_timeout(450)
 

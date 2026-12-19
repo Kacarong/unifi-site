@@ -90,19 +90,28 @@ class Watcher:
 
     def start(self) -> bool:
         with self._lock:
+            store.update_settings({"monitor_on": True})
             if self.running:
                 return False
-            self._stop.clear()
-            self._thread = threading.Thread(target=self._loop, name="cgv-watcher", daemon=True)
+            self._stop = threading.Event()  # 멈추는 중인 이전 스레드와 신호를 나누지 않는다
+            self._thread = threading.Thread(target=self._loop, args=(self._stop,),
+                                            name="cgv-watcher", daemon=True)
             self._thread.start()
             return True
 
     def stop(self) -> bool:
         with self._lock:
+            store.update_settings({"monitor_on": False})
             if not self.running:
                 return False
             self._stop.set()
             return True
+
+    def resume(self) -> bool:
+        """서버가 뜰 때, 켜 두었던 감시면 다시 시작한다."""
+        if store.get_settings().get("monitor_on"):
+            return self.start()
+        return False
 
     def status(self) -> dict[str, Any]:
         targets = store.list_targets()
@@ -252,15 +261,15 @@ class Watcher:
             except Exception as exc:  # noqa: BLE001 - 알림 실패가 감시를 멈추면 안 된다
                 log.warning("디스코드 알림 실패: %s", exc)
 
-    def _loop(self) -> None:
+    def _loop(self, stop: threading.Event) -> None:
         log.info("CGV 감시 시작")
         backoff = 0
-        while not self._stop.is_set():
+        while not stop.is_set():
             settings = store.get_settings()
             notifier = self._notifier()
             try:
                 for target in store.list_targets():
-                    if self._stop.is_set():
+                    if stop.is_set():
                         break
                     if not target.get("enabled"):
                         continue
@@ -284,7 +293,7 @@ class Watcher:
 
             interval = max(10, int(settings.get("poll_interval_seconds", 45)))
             jitter = random.uniform(0, max(0, int(settings.get("jitter_seconds", 15))))
-            self._stop.wait(interval + jitter + backoff)
+            stop.wait(interval + jitter + backoff)
         log.info("CGV 감시 중지")
 
 

@@ -5,8 +5,9 @@
 
     python agent.py --server http://192.168.10.9:8000
 
-처음 한 번은 원본 cgv-macro GUI 로 예매 흐름을 '녹화'해서 recipe.json 을
-만들어 두어야 한다(%APPDATA%\\CGV-Ticket-Watcher\\recipe.json).
+극장·날짜·회차는 작업 내용대로 에이전트가 직접 고른다. 원본 cgv-macro GUI 로
+녹화한 recipe.json(%APPDATA%\\CGV-Ticket-Watcher\\recipe.json)이 있으면 회차
+다음 단계(인원·좌석·결제) 클릭에만 쓰고, 없으면 기본 순서로 진행한다.
 """
 from __future__ import annotations
 
@@ -61,28 +62,41 @@ class ServerClient:
 
 
 def load_recipe() -> dict:
+    """녹화 파일이 있으면 읽는다. 없으면 빈 녹화 — 기본 순서로 진행한다."""
     recipe_path = os.path.join(paths.data_dir(), "recipe.json")
     if not os.path.exists(recipe_path):
-        raise SystemExit(
-            f"녹화 파일이 없습니다: {recipe_path}\n"
-            "원본 cgv-macro GUI 에서 예매 흐름을 한 번 녹화해 주세요."
-        )
+        print(f"녹화 파일 없음({recipe_path}) — 기본 예매 순서로 진행합니다.")
+        return {}
     with open(recipe_path, encoding="utf-8") as fh:
         return json.load(fh)
 
 
-def pick_showtime(job: dict) -> tuple[str, str]:
+def resolve_job(job: dict) -> dict:
+    """작업의 영화·극장을 CGV 화면에 보이는 정확한 이름(과 극장 지역)으로 바꾼다."""
+    mov_no, mov_nm = cgv_api.resolve_movie(job.get("movie", ""), job.get("movie_code", ""))
+    site_no, site_nm, region = cgv_api.resolve_theater(job.get("theater", ""), job.get("theater_code", ""))
+    if not region:  # 극장 코드로만 지정된 경우 — 목록에서 이름·지역을 찾는다
+        for code, name, reg in cgv_api.list_theaters():
+            if code == site_no:
+                site_nm, region = name, reg
+                break
+    return {"mov_no": mov_no, "movie": mov_nm, "site_no": site_no, "theater": site_nm, "region": region}
+
+
+def pick_showtime(job: dict, where: dict) -> tuple[str, str]:
     """작업에 회차가 지정돼 있으면 그대로, 없으면 지금 예매 가능한 첫 회차를 고른다."""
     showtime = job.get("showtime") or {}
     if showtime.get("time"):
         return showtime["time"], showtime.get("screen", "")
 
-    mov_no, _mov_nm = cgv_api.resolve_movie(job.get("movie", ""), job.get("movie_code", ""))
-    site_no, _site_nm, _region = cgv_api.resolve_theater(
-        job.get("theater", ""), job.get("theater_code", "")
-    )
-    found = cgv_api.fetch_showtimes(mov_no, site_no, job.get("date", "").replace("-", ""))
+    found = cgv_api.fetch_showtimes(where["mov_no"], where["site_no"], job.get("date", "").replace("-", ""))
+    time_from, time_to = job.get("time_from", ""), job.get("time_to", "")
+    screen_type = (job.get("screen_type") or "").strip().upper()
     for s in found:
+        if (time_from and s.time < time_from) or (time_to and s.time > time_to):
+            continue
+        if screen_type and screen_type not in f"{s.fmt} {s.screen}".upper():
+            continue
         if not s.soldout and not s.controlled and s.remaining > 0:
             return s.time, s.screen
     raise RuntimeError("지금 잡을 수 있는 회차가 없습니다.")
@@ -97,24 +111,29 @@ def run_job(client: ServerClient, job: dict, recipe: dict) -> None:
     preferred = [s.strip().upper() for s in str(grab.get("seats", "")).split(",") if s.strip()]
 
     client.progress(job_id, "작업 수신 — 크롬 준비 중", status="running")
+    where = resolve_job(job)
+    hhmm, screen = pick_showtime(job, where)
 
     with Grabber(headless=False) as grabber:
+        client.progress(job_id, "CGV 로그인 확인 중 — 로그인 화면이 뜨면 크롬 창에서 로그인해 주세요(10분 대기)")
         if not grabber.ensure_login(timeout_s=600):
             client.finish(job_id, False, error="CGV 로그인이 확인되지 않았습니다.")
             return
 
-        hhmm, screen = pick_showtime(job)
-        client.progress(job_id, f"{job.get('date')} {hhmm} {screen} 회차로 선점 시도")
+        client.progress(job_id, f"{where['theater']} {job.get('date')} {hhmm} {screen} 회차로 선점 시도")
 
         ok, seat, message = grabber.replay(
             recipe,
             day=job.get("date", ""),
             hhmm=hhmm,
-            movie=job.get("movie", ""),
+            movie=where["movie"],
             persons=persons or {"일반": 2},
             preferred=preferred,
             only_preferred=bool(grab.get("seats_only")),
             log=lambda m: client.progress(job_id, m),
+            theater=where["theater"],
+            theater_region=where["region"],
+            screen=screen,
         )
 
     if ok:

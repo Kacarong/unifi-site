@@ -22,6 +22,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "discord_webhook_url": "",
     "discord_mention": "",
     "agent_token": "",  # 비우면 로컬 에이전트 인증 없이 동작(같은 LAN 전제)
+    "monitor_on": False,  # 감시를 켜 둔 상태 — 서버 재시작 뒤 이어서 돌릴지
 }
 
 DEFAULT_ALERTS: dict[str, Any] = {
@@ -208,6 +209,10 @@ def create_job(target: dict[str, Any], showtime: dict[str, Any], reason: str = "
             "theater": target.get("theater", ""),
             "theater_code": target.get("theater_code", ""),
             "date": target.get("date", ""),
+            # '지금 선점'처럼 회차 없이 만든 작업은 에이전트가 이 범위 안에서 회차를 고른다
+            "time_from": target.get("time_from", ""),
+            "time_to": target.get("time_to", ""),
+            "screen_type": target.get("screen_type", ""),
             "grab": target.get("grab", DEFAULT_GRAB),
             "showtime": showtime,
             "agent_id": "",
