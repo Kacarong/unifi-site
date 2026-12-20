@@ -45,13 +45,13 @@ async function refreshStatus() {
   try {
     const s = await api('/monitor/status');
     const agents = (s.agents || []).filter((a) => a.online);
-    const server = agents.some((a) => a.id === 'server');
+    const server = agents.find((a) => a.id === 'server');
     const pcs = agents.filter((a) => a.id !== 'server').length;
     $('status').innerHTML =
       `감시: <span class="${s.running ? 'on' : 'off'}">${s.running ? '동작 중' : '멈춤'}</span>` +
       ` · 대상 ${s.targets_enabled}/${s.targets_total}개` +
       ` · 마지막 확인 ${fmtTime(s.last_poll_at)}` +
-      ` · 서버 크롬 <span class="${server ? 'on' : 'off'}">${server ? '대기 중' : '꺼짐'}</span>` +
+      ` · 서버 크롬 <span class="${server ? 'on' : 'off'}">${server ? (server.busy ? '작업 중' : '대기 중') : '꺼짐'}</span>` +
       (s.screen ? '' : ' (CGV 화면 꺼짐)') +
       (pcs ? ` · PC 에이전트 ${pcs}대` : '') +
       (s.last_error ? `<br /><span style="color:var(--warn)">최근 오류: ${s.last_error}</span>` : '');

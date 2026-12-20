@@ -1,7 +1,9 @@
 [Unit]
 Description=CGV 선점 에이전트 (서버 크롬)
 After=unifi-site.service cgv-screen.service
-BindsTo=cgv-screen.service
+# BindsTo 면 Xvnc 가 죽을 때 에이전트가 '정상 중지'돼 다시 뜨지 않는다. 화면이 잠깐 없어도
+# 에이전트는 크롬이 죽은 걸 보고 화면이 돌아오면 다시 띄우므로 Wants 로 둔다.
+Wants=cgv-screen.service
 
 [Service]
 Type=simple

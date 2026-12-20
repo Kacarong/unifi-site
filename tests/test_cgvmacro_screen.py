@@ -146,6 +146,14 @@ def test_notifications(client, headers):
     job = store.create_job({"id": "screen-target", "name": "Screen test",
                             "theater": "Test theater", "date": "2026-12-25"}, {})
     path = f"/api/cgvmacro/agent/jobs/{job['id']}"
+    # 서버 토큰으로 가져가면 요청한 이름과 상관없이 'server' 로 기록된다
+    claimed = client.post("/api/cgvmacro/agent/claim?agent_id=whatever", headers=headers).json()["job"]
+    check("server token claim recorded as server", claimed["agent_id"], "server")
+    client.post("/api/_login", json={"password": os.environ["UNIFI_PASSWORD"]})
+    agents = client.get("/api/cgvmacro/monitor/status").json()["agents"]
+    check("server busy while holding a job",
+          [(a["id"], a["online"], a["busy"]) for a in agents if a["id"] == "server"], [("server", True, True)])
+    client.cookies.clear()
     with patch.object(api.watcher, "_notifier", return_value=notifier), \
          patch.dict(os.environ, {"UNIFI_PUBLIC_URL": "https://screen.example/"}):
         check("notify progress accepted", client.post(path + "/progress", headers=headers,
@@ -172,6 +180,20 @@ def test_notifications(client, headers):
             check(f"{status} details", ("H7,H8" if status == "done" else "No seats left")
                   in args[1], True)
             check(f"{status} screen link", "screen.html" in args[1], True)
+
+    print("3-1) Jobs taken by a backup PC agent point to that PC, not the server screen")
+    store.update_settings({"agent_token": "pc-tok"})
+    job = store.create_job({"id": "pc-target", "name": "PC test"}, {})
+    pc = {"X-Agent-Token": "pc-tok"}
+    claimed = client.post("/api/cgvmacro/agent/claim?agent_id=mypc", headers=pc).json()["job"]
+    check("pc claim keeps its name", claimed["agent_id"], "mypc")
+    notifier = Mock()
+    with patch.object(api.watcher, "_notifier", return_value=notifier):
+        client.post(f"/api/cgvmacro/agent/jobs/{job['id']}/progress", headers=pc,
+                    json={"message": "Please log in", "notify": True})
+    description = notifier.notify_info.call_args.args[1]
+    check("pc notify names the pc", "PC 'mypc'" in description, True)
+    check("pc notify has no screen link", "screen.html" in description, False)
 
 
 if __name__ == "__main__":

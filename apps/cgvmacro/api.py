@@ -22,6 +22,9 @@ from .watch import watcher
 router = APIRouter()
 
 _agents: dict[str, float] = {}  # agent_id -> 마지막 접속 시각
+# 작업을 쥔 에이전트는 로그인 대기·선점 동안 claim 을 안 부른다. 이 시간 안에는 '작업 중'으로 본다
+# (로그인 대기 10분 + 선점). 그보다 오래 쥐고 있으면 에이전트가 죽은 것으로 본다.
+BUSY_SECONDS = 15 * 60
 
 
 # ---------------- 모델 ----------------
@@ -187,9 +190,16 @@ def monitor_stop() -> dict[str, Any]:
 def monitor_status() -> dict[str, Any]:
     status = watcher.status()
     status["screen"] = screen.available()
+    now = time.time()
+    busy = {
+        j["agent_id"] for j in store.list_jobs(store.MAX_JOBS)
+        if j["status"] in ("claimed", "running") and now - j.get("claimed_at", 0) < BUSY_SECONDS
+    }
+    seen_at = {agent_id: 0.0 for agent_id in busy} | _agents
     status["agents"] = [
-        {"id": agent_id, "last_seen": seen, "online": time.time() - seen < 30}
-        for agent_id, seen in _agents.items()
+        {"id": agent_id, "last_seen": seen, "online": now - seen < 30 or agent_id in busy,
+         "busy": agent_id in busy}
+        for agent_id, seen in seen_at.items()
     ]
     return status
 
@@ -221,22 +231,25 @@ def request_grab(body: GrabRequest) -> dict[str, Any]:
 
 
 # ---------------- 로컬 에이전트 ----------------
-def _check_agent(token: Optional[str]) -> None:
+def _check_agent(token: Optional[str]) -> bool:
     """에이전트 엔드포인트는 사이트 비밀번호 게이트를 통과하지 않는다.
 
     쿠키가 없는 로컬 PC 에이전트를 받아야 하기 때문이다. 그래서 사이트가
     공개(UNIFI_PASSWORD 설정)로 떠 있으면 에이전트 토큰이 비어 있는 것을
     허용하면 안 된다 — 누구나 선점 작업을 가로챌 수 있다.
+
+    서버 크롬 에이전트(서버 전용 토큰)면 True.
     """
     if token and hmac.compare_digest(token, screen.server_agent_token()):
-        return  # 이 서버에서 도는 크롬 에이전트
+        return True
     expected = store.get_settings().get("agent_token") or ""
     if not expected:
         if os.environ.get("UNIFI_PASSWORD", "").strip():
             raise HTTPException(503, "공개 모드에서는 설정에서 에이전트 토큰을 먼저 지정해야 합니다")
-        return  # 로컬 실행: 같은 LAN 전제
+        return False  # 로컬 실행: 같은 LAN 전제
     if not hmac.compare_digest(token or "", expected):
         raise HTTPException(401, "invalid agent token")
+    return False
 
 
 @router.post("/agent/claim")
@@ -245,7 +258,8 @@ def agent_claim(
     x_agent_token: Optional[str] = Header(default=None),
 ) -> dict[str, Any]:
     """에이전트가 주기적으로 호출해 대기 중인 선점 작업을 가져간다."""
-    _check_agent(x_agent_token)
+    if _check_agent(x_agent_token):
+        agent_id = screen.SERVER_AGENT_ID  # 알림이 'CGV 화면'으로 안내할지는 이 이름으로 정한다
     _agents[agent_id] = time.time()
     job = store.claim_job(agent_id)
     return {"job": job}
@@ -265,15 +279,21 @@ def agent_progress(
     if not updated:
         raise HTTPException(404, "job not found")
     if body.notify:
-        _notify(f"🔑 {updated.get('target_name', '')}", body.message)
+        _notify(updated, f"🔑 {updated.get('target_name', '')}", body.message)
     return updated
 
 
-def _notify(title: str, message: str) -> None:
-    """선점 작업 소식을 디스코드로 알린다. 화면에서 할 일이 있으므로 'CGV 화면' 주소를 붙인다."""
+def _notify(job: dict[str, Any], title: str, message: str) -> None:
+    """선점 작업 소식을 디스코드로 알린다. 사람이 이어서 할 곳(서버 'CGV 화면' 또는 그 PC)을 붙인다."""
     notifier = watcher._notifier()
-    if notifier:
-        notifier.notify_info(title, f"{message}\nCGV 화면: {screen.page_url()}", cooldown_seconds=0)
+    if not notifier:
+        return
+    agent_id = job.get("agent_id", "")
+    if agent_id == screen.SERVER_AGENT_ID:
+        where = f"CGV 화면: {screen.page_url()}"
+    else:
+        where = f"PC '{agent_id}' 의 크롬 창에서 이어서 진행하세요."
+    notifier.notify_info(title, f"{message}\n{where}", cooldown_seconds=0)
 
 
 @router.post("/agent/jobs/{job_id}/result")
@@ -306,8 +326,8 @@ def agent_result(
     )
     if body.status == "done":
         seat = (body.result or {}).get("seat", "")
-        _notify(f"🪑 좌석 선점 완료 — {updated.get('target_name', '')}",
+        _notify(updated, f"🪑 좌석 선점 완료 — {updated.get('target_name', '')}",
                 f"{updated.get('theater', '')} {updated.get('date', '')} {seat} — 결제 화면에서 기다리는 중입니다.")
     else:
-        _notify(f"⚠️ 선점 실패 — {updated.get('target_name', '')}", body.error or "좌석 선점 실패")
+        _notify(updated, f"⚠️ 선점 실패 — {updated.get('target_name', '')}", body.error or "좌석 선점 실패")
     return updated

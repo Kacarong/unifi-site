@@ -18,6 +18,7 @@ from fastapi import WebSocket
 from server import auth
 from server.paths import data_dir
 
+SERVER_AGENT_ID = "server"  # 서버 전용 토큰으로 붙은 에이전트는 늘 이 이름으로 기록한다
 SOCKET_PATH = os.environ.get("CGV_SCREEN_SOCKET") or os.path.join(data_dir("cgvmacro"), "screen.sock")
 TOKEN_PATH = os.path.join(data_dir("cgvmacro"), "server_agent_token")
 
