@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -27,9 +27,12 @@ from apps.cgvmacro import store, watch  # noqa: E402
 from apps.cgvmacro.agent import agent  # noqa: E402
 
 FAILURES: list[str] = []
+CHECKS = 0
 
 
 def check(label: str, got, want) -> None:
+    global CHECKS
+    CHECKS += 1
     if got == want:
         print(f"  ✓ {label}")
     else:
@@ -216,6 +219,102 @@ def test_resolution_and_recipe() -> None:
     check("existing recipe still loads", agent.load_recipe(), {"steps": [{"txt": "선택"}]})
 
 
+def test_run_job() -> None:
+    print("7) Jobs wait for login, notify the user and preserve only successful tabs")
+    job = {"id": "fake-job", "date": "2026-12-25",
+           "grab": {"general": 1, "seats": " h7, H8 ", "seats_only": True}}
+    where = {"movie": "Movie", "theater": "Theater", "region": "Region"}
+    recipe = {"steps": []}
+    for label, logged_in, login_ok, replay_ok in (
+        ("login timeout", False, False, False),
+        ("already logged in", True, True, True),
+        ("replay failure", True, True, False),
+        ("passive login succeeds", False, True, True),
+    ):
+        client = Mock()
+        grabber = Mock()
+        grabber.quick_login_check.return_value = logged_in
+        grabber.wait_login_passive.return_value = login_ok
+        grabber.replay.return_value = (replay_ok, "H7", "replay detail")
+        browser = Mock(screen_size=(1440, 960))
+        browser.new_tab.return_value = grabber
+        timeline = Mock()
+        timeline.attach_mock(client, "client")
+        timeline.attach_mock(grabber, "grabber")
+        timeline.attach_mock(browser, "browser")
+        with patch.object(agent, "resolve_job", return_value=where), \
+             patch.object(agent, "pick_showtime", return_value=("12:00", "IMAX")):
+            agent.run_job(client, job, recipe, browser)
+        check(f"{label}: fresh job tab", browser.new_tab.call_count, 1)
+        check(f"{label}: login checked", grabber.quick_login_check.call_count, 1)
+        notifications = [c for c in client.progress.call_args_list if c.kwargs.get("notify")]
+        check(f"{label}: login notification count", len(notifications), int(not logged_in))
+        check(f"{label}: passive login wait", grabber.wait_login_passive.call_args_list,
+              [] if logged_in else [call(timeout_s=600)])
+        if not logged_in:
+            check(f"{label}: notification names site screen",
+                  "CGV 화면" in notifications[0].args[1], True)
+            calls = timeline.mock_calls
+            check(f"{label}: notify before wait",
+                  calls.index(call.client.progress(*notifications[0].args,
+                              **notifications[0].kwargs)) < calls.index(
+                                  call.grabber.wait_login_passive(timeout_s=600)), True)
+        completed = logged_in or login_ok
+        ok = completed and replay_ok
+        check(f"{label}: replay count", grabber.replay.call_count, int(completed))
+        check(f"{label}: finishes exactly once", client.finish.call_count, 1)
+        check(f"{label}: finish outcome", client.finish.call_args.args, (job["id"], ok))
+        check(f"{label}: closes only failed job tab", browser.close_tab.call_args_list,
+              [] if ok else [call(grabber)])
+        if not ok:
+            calls = timeline.mock_calls
+            finish = client.finish.call_args
+            check(f"{label}: closes before finish",
+                  calls.index(call.browser.close_tab(grabber)) < calls.index(
+                      call.client.finish(*finish.args, **finish.kwargs)), True)
+            check(f"{label}: failure detail", client.finish.call_args.kwargs["error"],
+                  "replay detail" if completed else "CGV 로그인이 확인되지 않았습니다.")
+        else:
+            check(f"{label}: successful result", client.finish.call_args.kwargs,
+                  {"result": {"seat": "H7", "showtime": "12:00", "message": "replay detail"}})
+        if completed:
+            replay = grabber.replay.call_args
+            check(f"{label}: recipe forwarded", replay.args, (recipe,))
+            check(f"{label}: replay selection", {k: v for k, v in replay.kwargs.items()
+                  if k != "log"}, {"day": job["date"], "hhmm": "12:00", "movie": "Movie",
+                  "persons": {"일반": 1}, "preferred": ["H7", "H8"], "only_preferred": True,
+                  "theater": "Theater", "theater_region": "Region", "screen": "IMAX"})
+
+
+def test_browser_tabs() -> None:
+    print("8) Browser closes failed tabs but keeps its last tab")
+    browser = agent.Browser(screen_size=(1440, 960))
+    grabber = Mock()
+    grabber._ctx.pages = [grabber.page]
+    browser.close_tab(grabber)
+    check("last tab kept", grabber.page.close.call_count, 0)
+    grabber._ctx.pages.append(Mock())
+    browser.close_tab(grabber)
+    check("failed tab closed when another tab exists", grabber.page.close.call_count, 1)
+    # Exercise reuse without importing Playwright or entering a real Grabber.
+    grabber._ctx.pages = [Mock()]
+    browser.grabber = grabber
+    check("live browser recognized", browser.alive(), True)
+    check("ensure reuses live grabber", browser.ensure() is grabber, True)
+    page = Mock()
+    grabber.new_page.return_value = page
+    check("new_tab reuses grabber", browser.new_tab() is grabber, True)
+    check("new_tab creates one page", grabber.new_page.call_count, 1)
+    check("new page selected", grabber.page is page, True)
+    check("new page brought forward", page.bring_to_front.call_count, 1)
+    grabber._ctx.cookies.side_effect = RuntimeError("Chrome closed")
+    check("closed browser detected", browser.alive(), False)
+    browser.close()
+    check("grabber closed", grabber.close.call_count, 1)
+    check("closed grabber cleared", browser.grabber, None)
+    check("empty browser is not alive", browser.alive(), False)
+
+
 if __name__ == "__main__":
     try:
         with patch("socket.socket.connect", side_effect=AssertionError("network forbidden")), \
@@ -224,8 +323,11 @@ if __name__ == "__main__":
             test_jobs()
             test_selection()
             test_resolution_and_recipe()
+            test_run_job()
+            test_browser_tabs()
     finally:
         shutil.rmtree(_TMP, ignore_errors=True)
+    print(f"\n{CHECKS - len(FAILURES)} passed, {len(FAILURES)} failed")
     if FAILURES:
         print(f"\n실패 {len(FAILURES)}건: {', '.join(FAILURES)}")
         raise SystemExit(1)

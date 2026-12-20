@@ -1,15 +1,37 @@
-# CGV 선점 에이전트 (로컬 PC)
+# CGV 선점 에이전트
 
-통합 사이트는 **감시와 알림**만 합니다. CGV 로그인 세션이 필요한 **좌석 선점**은
-크롬이 설치된 내 PC에서 이 에이전트가 처리합니다.
+좌석 선점은 기본으로 **서버(.9)의 크롬**이 합니다. 서버에 가상 화면(Xvnc)을 띄우고
+그 위에 화면이 있는 크롬을 켜 둡니다. 사람은 사이트의 **CGV 화면**(`/apps/cgvmacro/screen.html`)
+에서 그 크롬을 실시간으로 보고 클릭·입력합니다(로그인, 자동입력 방지문자, 결제).
 
 ```
 [통합 사이트 서버]  CGV API 폴링 → 취소표 감지 → 디스코드 알림
         │                                   └─ 선점 작업(job) 큐에 적재
-        │  (에이전트가 3초마다 가져감)
+        ▼  (에이전트가 3초마다 가져감)
+[서버 크롬 에이전트]  새 탭 → 로그인 확인 → 극장·날짜·회차 → 인원·좌석 → 결제창에서 정지
+        │  로그인이 필요하거나 좌석을 잡으면 디스코드로 'CGV 화면' 링크를 보냄
         ▼
-[내 PC 에이전트]   크롬 실행 → 극장·날짜·회차 선택 → 인원·좌석 → 결제창에서 정지
+[사이트 CGV 화면]   noVNC ─ 웹소켓(/api/cgvmacro/screen/ws, 로그인 필요) ─ Xvnc 유닉스 소켓
 ```
+
+## 서버에 설치
+
+```
+~/unifi-site/.venv/bin/pip install playwright     # 크롬은 /usr/bin/google-chrome 을 씀
+cp deploy/cgv-screen.service deploy/cgv-agent.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now cgv-screen cgv-agent
+```
+
+- 가상 화면 `:57` (1440x960), VNC 는 `data/cgvmacro/screen.sock` 유닉스 소켓만 엽니다(TCP 없음).
+- 서버 에이전트는 `data/cgvmacro/server_agent_token` 으로 인증합니다(사이트가 처음 뜰 때 만듦).
+  설정 화면의 에이전트 토큰은 PC 에이전트용이라 바꿔도 서버 에이전트에는 영향이 없습니다.
+- 크롬 프로필(로그인 유지)은 `~/.config/CGV-Ticket-Watcher/chrome-profile`.
+- 휴대폰 키보드나 한글처럼 화면에 바로 안 들어가는 글자는 CGV 화면의 **글자 입력**으로 보냅니다.
+
+# PC 에이전트 (예비)
+
+서버 크롬 대신(또는 함께) 내 PC 의 크롬으로도 돌릴 수 있습니다. 둘 다 켜 두면 먼저 가져간 쪽이 처리합니다.
 
 ## 준비
 

@@ -1,0 +1,17 @@
+[Unit]
+Description=CGV 서버 크롬용 가상 화면 (Xvnc, 사이트의 'CGV 화면'으로 보고 조작)
+
+[Service]
+Type=simple
+# VNC 는 유닉스 소켓으로만 연다(TCP 포트 없음). 사이트(apps/cgvmacro/screen.py)가
+# 로그인한 사람의 웹소켓만 이 소켓에 이어 준다.
+ExecStartPre=/bin/rm -f %h/unifi-site/data/cgvmacro/screen.sock
+ExecStart=/usr/bin/Xvnc :57 -geometry 1440x960 -depth 24 -nolisten tcp \
+    -rfbport -1 -rfbunixpath %h/unifi-site/data/cgvmacro/screen.sock -rfbunixmode 0600 \
+    -SecurityTypes None -AlwaysShared -AcceptSetDesktopSize=0
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+[Install]
+WantedBy=default.target

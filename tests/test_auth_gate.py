@@ -117,14 +117,23 @@ def run() -> None:
         apps = client.get("/api/_apps", headers=headers).json()
         return next(a for a in apps if a["id"] == "cgvmacro")
 
-    check("휴대폰에선 PC 전용 표시", cgv(PHONE)["status"], "desktop_only")
-    check("휴대폰에선 열 주소 없음", cgv(PHONE)["url"], None)
-    check("PC 에선 그대로 사용 가능", cgv(PC)["status"], "ready")
-    # 주소를 직접 열어도 막혀야 한다
-    phone_page = client.get("/apps/cgvmacro/", headers=PHONE)
-    check("휴대폰 직접 접속은 안내 화면", "PC에서만" in phone_page.text, True)
-    check("PC 직접 접속은 정상", client.get("/apps/cgvmacro/", headers=PC).status_code, 200)
-    check("PC 화면엔 안내문 없음", "PC에서만" in client.get("/apps/cgvmacro/", headers=PC).text, False)
+    # 지금은 PC 전용 앱이 없으므로 cgvmacro 를 잠시 PC 전용으로 두고 확인한다
+    spec = next(s for s in APPS if s.id == "cgvmacro")
+    spec.desktop_only = True
+    try:
+        check("휴대폰에선 PC 전용 표시", cgv(PHONE)["status"], "desktop_only")
+        check("휴대폰에선 열 주소 없음", cgv(PHONE)["url"], None)
+        check("PC 에선 그대로 사용 가능", cgv(PC)["status"], "ready")
+        # 주소를 직접 열어도 막혀야 한다
+        phone_page = client.get("/apps/cgvmacro/", headers=PHONE)
+        check("휴대폰 직접 접속은 안내 화면", "PC에서만" in phone_page.text, True)
+        check("PC 직접 접속은 정상", client.get("/apps/cgvmacro/", headers=PC).status_code, 200)
+        check("PC 화면엔 안내문 없음", "PC에서만" in client.get("/apps/cgvmacro/", headers=PC).text, False)
+    finally:
+        spec.desktop_only = False
+    # CGV 는 서버 크롬 화면을 휴대폰에서도 보므로 PC 전용이 아니다
+    check("CGV 는 휴대폰에서도 사용 가능", cgv(PHONE)["status"], "ready")
+    check("CGV 휴대폰 직접 접속도 정상", "PC에서만" in client.get("/apps/cgvmacro/", headers=PHONE).text, False)
     # PC 전용이 아닌 앱은 휴대폰에서도 그대로
     apps = client.get("/api/_apps", headers=PHONE).json()
     check("다른 앱은 영향 없음", next(a for a in apps if a["id"] == "geoglobe")["status"], "ready")

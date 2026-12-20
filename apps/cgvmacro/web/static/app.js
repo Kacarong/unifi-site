@@ -12,7 +12,7 @@ const KIND_LABEL = {
 
 const JOB_LABEL = {
   queued: '대기 중',
-  claimed: '로컬 PC가 가져감',
+  claimed: '크롬이 가져감',
   running: '선점 진행 중',
   done: '완료',
   error: '실패',
@@ -45,11 +45,15 @@ async function refreshStatus() {
   try {
     const s = await api('/monitor/status');
     const agents = (s.agents || []).filter((a) => a.online);
+    const server = agents.some((a) => a.id === 'server');
+    const pcs = agents.filter((a) => a.id !== 'server').length;
     $('status').innerHTML =
       `감시: <span class="${s.running ? 'on' : 'off'}">${s.running ? '동작 중' : '멈춤'}</span>` +
       ` · 대상 ${s.targets_enabled}/${s.targets_total}개` +
       ` · 마지막 확인 ${fmtTime(s.last_poll_at)}` +
-      ` · 로컬 에이전트 ${agents.length ? `연결됨(${agents.length})` : '없음'}` +
+      ` · 서버 크롬 <span class="${server ? 'on' : 'off'}">${server ? '대기 중' : '꺼짐'}</span>` +
+      (s.screen ? '' : ' (CGV 화면 꺼짐)') +
+      (pcs ? ` · PC 에이전트 ${pcs}대` : '') +
       (s.last_error ? `<br /><span style="color:var(--warn)">최근 오류: ${s.last_error}</span>` : '');
   } catch (e) {
     $('status').textContent = '상태를 불러오지 못했습니다: ' + e.message;

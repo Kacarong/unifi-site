@@ -242,8 +242,9 @@ def clone_profile(idx: int) -> str:
 class Grabber:
     def __init__(self, headless: bool = False, profile_dir: str | None = None,
                  storage_state: str | None = None, win_pos: tuple[int, int] | None = None,
-                 shot_prefix: str = "") -> None:
+                 shot_prefix: str = "", screen_size: tuple[int, int] | None = None) -> None:
         self.headless = headless
+        self.screen_size = screen_size       # 지정 시: 창 관리자 없는 가상 화면을 크롬 창으로 꽉 채운다
         self.profile = profile_dir or PROFILE
         self.storage_state = storage_state   # 지정 시: 저장된 로그인 세션으로 독립 창(병렬용)
         self.win_pos = win_pos
@@ -270,6 +271,12 @@ class Grabber:
         else:
             kw = dict(user_data_dir=self.profile, headless=self.headless, locale="ko-KR",
                       viewport={"width": 1440, "height": 960}, args=["--start-maximized"])
+            if self.screen_size:
+                w, h = self.screen_size
+                del kw["viewport"]
+                # chromium_sandbox: 사람이 직접 쓰는 크롬이라 샌드박스를 켜 둔다(끄면 경고 줄도 뜬다)
+                kw.update(no_viewport=True, chromium_sandbox=True,
+                          args=["--window-position=0,0", f"--window-size={w},{h}"])
             try:
                 self._ctx = self._pw.chromium.launch_persistent_context(channel="chrome", **kw)
             except Exception:  # noqa: BLE001

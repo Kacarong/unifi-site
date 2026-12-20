@@ -1,15 +1,19 @@
 """cgv-macro — CGV 취소표/상영오픈 감시 + 좌석 선점.
 
-웹에서는 감시 대상 설정과 폴링·알림만 한다(로그인·브라우저 불필요).
-실제 좌석 선점은 로그인된 크롬이 있는 로컬 PC 에이전트가 맡는다.
+웹에서는 감시 대상 설정과 폴링·알림을 하고, 좌석 선점은 서버의 가상 화면에 띄운
+크롬(deploy/cgv-agent.service)이 맡는다. 사람은 'CGV 화면'(screen.html)으로 그 크롬을
+보며 로그인·결제한다. 로컬 PC 에이전트는 예비로 남아 있다.
 원본 레포: https://github.com/Kacarong/cgv-macro
 """
 from server.registry import AppSpec
 
 
 def _router_factory():
+    from . import screen
     from .api import router
     from .watch import watcher
+
+    screen.server_agent_token()  # 서버 에이전트가 읽을 토큰 파일을 미리 만든다
 
     # 서버가 재시작돼도 켜 두었던 감시는 이어서 돈다.
     watcher.resume()
@@ -20,14 +24,12 @@ SPEC = AppSpec(
     id="cgvmacro",
     name="CGV 좌석 감시",
     short_name="CGV",
-    tagline="취소표·상영 오픈 감시 + 디스코드 알림",
+    tagline="취소표·상영 오픈 감시 + 서버 크롬 좌석 선점",
     accent="#ff4a54",
-    # 좌석 선점은 로컬 PC 의 크롬을 조작해야 해서 휴대폰에서는 의미가 없다.
-    desktop_only=True,
     icon="🎟️",
-    description="취소표·상영 오픈을 서버에서 감시하고 디스코드로 알립니다. 좌석 선점은 로컬 PC 에이전트가 로그인된 크롬으로 처리합니다.",
-    tags=["감시", "알림", "로컬 에이전트"],
+    description="취소표·상영 오픈을 서버에서 감시하고 디스코드로 알립니다. 좌석 선점은 서버 크롬이 하고, 로그인·결제는 사이트의 CGV 화면에서 직접 합니다.",
+    tags=["감시", "알림", "좌석 선점"],
     static_dir="web/static",
     router_factory=_router_factory,
-    notes="좌석 선점 기능을 쓰려면 로컬 PC에서 에이전트를 실행해야 합니다 (apps/cgvmacro/agent/README.md).",
+    notes="로그인·결제는 앱 안의 CGV 화면에서 서버 크롬을 직접 조작합니다.",
 )

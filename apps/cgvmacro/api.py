@@ -12,10 +12,10 @@ import os
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, WebSocket
 from pydantic import BaseModel
 
-from . import store
+from . import screen, store
 from .core import cgv_api
 from .watch import watcher
 
@@ -73,6 +73,7 @@ class GrabRequest(BaseModel):
 class JobProgress(BaseModel):
     message: str = ""
     status: Optional[str] = None
+    notify: bool = False  # 사람이 화면에서 할 일이 생김(로그인 등) — 디스코드로도 알린다
 
 
 class JobResult(BaseModel):
@@ -185,11 +186,18 @@ def monitor_stop() -> dict[str, Any]:
 @router.get("/monitor/status")
 def monitor_status() -> dict[str, Any]:
     status = watcher.status()
+    status["screen"] = screen.available()
     status["agents"] = [
         {"id": agent_id, "last_seen": seen, "online": time.time() - seen < 30}
         for agent_id, seen in _agents.items()
     ]
     return status
+
+
+@router.websocket("/screen/ws")
+async def screen_ws(ws: WebSocket) -> None:
+    """사이트의 'CGV 화면'(noVNC)이 서버 크롬 화면에 붙는 통로."""
+    await screen.bridge(ws)
 
 
 @router.get("/events")
@@ -220,6 +228,8 @@ def _check_agent(token: Optional[str]) -> None:
     공개(UNIFI_PASSWORD 설정)로 떠 있으면 에이전트 토큰이 비어 있는 것을
     허용하면 안 된다 — 누구나 선점 작업을 가로챌 수 있다.
     """
+    if token and hmac.compare_digest(token, screen.server_agent_token()):
+        return  # 이 서버에서 도는 크롬 에이전트
     expected = store.get_settings().get("agent_token") or ""
     if not expected:
         if os.environ.get("UNIFI_PASSWORD", "").strip():
@@ -254,7 +264,16 @@ def agent_progress(
     updated = store.update_job(job_id, patch)
     if not updated:
         raise HTTPException(404, "job not found")
+    if body.notify:
+        _notify(f"🔑 {updated.get('target_name', '')}", body.message)
     return updated
+
+
+def _notify(title: str, message: str) -> None:
+    """선점 작업 소식을 디스코드로 알린다. 화면에서 할 일이 있으므로 'CGV 화면' 주소를 붙인다."""
+    notifier = watcher._notifier()
+    if notifier:
+        notifier.notify_info(title, f"{message}\nCGV 화면: {screen.page_url()}", cooldown_seconds=0)
 
 
 @router.post("/agent/jobs/{job_id}/result")
@@ -285,4 +304,10 @@ def agent_result(
             "status_text": body.error or "좌석 선점 완료",
         }
     )
+    if body.status == "done":
+        seat = (body.result or {}).get("seat", "")
+        _notify(f"🪑 좌석 선점 완료 — {updated.get('target_name', '')}",
+                f"{updated.get('theater', '')} {updated.get('date', '')} {seat} — 결제 화면에서 기다리는 중입니다.")
+    else:
+        _notify(f"⚠️ 선점 실패 — {updated.get('target_name', '')}", body.error or "좌석 선점 실패")
     return updated
