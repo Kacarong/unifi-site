@@ -138,7 +138,15 @@ class Browser:
         self.close()
         from cgv_macro.replayer import Grabber  # playwright 는 크롬을 띄울 때만 필요
 
-        self.grabber = Grabber(headless=False, screen_size=self.screen_size).__enter__()
+        grabber = Grabber(headless=False, screen_size=self.screen_size)
+        try:
+            grabber.__enter__()
+        except Exception:
+            # 크롬이 못 떴으면(예: 가상 화면이 아직 없음) 띄우다 만 playwright 를 꼭 멈춘다.
+            # 남겨 두면 다음 시도마다 'Sync API inside the asyncio loop' 로 영영 못 띄운다.
+            grabber.close()
+            raise
+        self.grabber = grabber
         try:
             self.grabber.page.goto(self.HOME, wait_until="domcontentloaded")
         except Exception as exc:  # noqa: BLE001 - 첫 화면이 안 열려도 작업은 진행한다

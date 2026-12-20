@@ -314,6 +314,41 @@ def test_browser_tabs() -> None:
     check("closed grabber cleared", browser.grabber, None)
     check("empty browser is not alive", browser.alive(), False)
 
+    print("9) A failed Chrome launch stops its Playwright so the next try can launch")
+    # 2026-12-20 실제로 겪음: 가상 화면이 죽은 사이에 띄우다 실패한 playwright 가 남아,
+    # 화면이 돌아온 뒤에도 매번 'Sync API inside the asyncio loop' 로 크롬을 못 띄웠다.
+    made = []
+
+    class FakeGrabber:
+        fail = True
+
+        def __init__(self, **kwargs):
+            self.closed = 0
+            self.page = Mock()
+            self._ctx = Mock()
+            made.append(self)
+
+        def __enter__(self):
+            if FakeGrabber.fail:
+                raise RuntimeError("no display")
+            return self
+
+        def close(self):
+            self.closed += 1
+
+    browser = agent.Browser(screen_size=(1440, 960))
+    with patch.dict(sys.modules, {"cgv_macro.replayer": SimpleNamespace(Grabber=FakeGrabber)}):
+        try:
+            browser.ensure()
+            check("failed launch raises", False, True)
+        except RuntimeError:
+            pass
+        check("failed launch closed its playwright", made[0].closed, 1)
+        check("failed launch not kept", browser.grabber, None)
+        FakeGrabber.fail = False
+        check("next launch succeeds", browser.ensure() is made[1], True)
+        check("CGV home opened after launch", made[1].page.goto.call_args.args[0], agent.Browser.HOME)
+
 
 if __name__ == "__main__":
     try:
