@@ -276,7 +276,9 @@ class Grabber:
                 del kw["viewport"]
                 # chromium_sandbox: 사람이 직접 쓰는 크롬이라 샌드박스를 켜 둔다(끄면 경고 줄도 뜬다)
                 kw.update(no_viewport=True, chromium_sandbox=True,
-                          args=["--window-position=0,0", f"--window-size={w},{h}"])
+                          # 화면이 죽어 크롬이 강제로 꺼졌다 다시 뜰 때 '페이지 복원' 풍선이 화면을 가리지 않게
+                          args=["--window-position=0,0", f"--window-size={w},{h}",
+                                "--hide-crash-restore-bubble"])
             try:
                 self._ctx = self._pw.chromium.launch_persistent_context(channel="chrome", **kw)
             except Exception:  # noqa: BLE001
